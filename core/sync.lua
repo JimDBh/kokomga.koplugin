@@ -682,6 +682,285 @@ function KomgaSync:pushProgressForDocument(ui, is_quiet, ensure_networking)
     return self:pushProgress(book_id, current_page, total_pages, is_quiet)
 end
 
+-- Check whether a download directory is configured without triggering an error popup
+local function has_download_dir(plugin)
+    local dir = plugin and plugin.settings and plugin.settings.download_dir
+    if dir and dir ~= "" then return true end
+    local home = G_reader_settings and G_reader_settings:readSetting("home_dir")
+    return home ~= nil and home ~= ""
+end
+
+-- Find an existing local file path for a Komga book without popping up errors
+function KomgaSync:getExistingLocalPath(book, series_title)
+    if type(book) ~= "table" then return nil end
+    local lfs = require("libs/libkoreader-lfs")
+    if has_download_dir(self.plugin) and (book.name or book.id) then
+        local ok, path = pcall(self.getBookLocalPath, self, book, series_title or book.seriesTitle)
+        if ok and type(path) == "string" and lfs.attributes(path, "mode") == "file" then
+            return path
+        end
+    end
+    local cache = self.plugin and self.plugin.settings and self.plugin.settings.matched_books_cache
+    if type(cache) == "table" and type(book.id) == "string" then
+        for path, id in pairs(cache) do
+            if id == book.id and lfs.attributes(path, "mode") == "file" then
+                return path
+            end
+        end
+    end
+    return nil
+end
+
+-- Sync KOReader's local sidecar (.sdr) and BookList cache for a downloaded book
+-- when its read status is changed from Komga Browser or Bookshelf.
+function KomgaSync:setLocalBookReadStatus(local_path, is_read)
+    if type(local_path) ~= "string" or local_path == "" then return end
+    local lfs = require("libs/libkoreader-lfs")
+    if lfs.attributes(local_path, "mode") ~= "file" then return end
+
+    local function apply_to_doc_settings(ds)
+        if not ds then return end
+        if is_read then
+            local summary = ds:readSetting("summary")
+            if type(summary) ~= "table" then summary = {} end
+            summary.status = "complete"
+            summary.modified = os.date("%Y-%m-%d", os.time())
+            ds:saveSetting("summary", summary)
+            ds:saveSetting("percent_finished", 1)
+        else
+            local summary = ds:readSetting("summary")
+            if type(summary) == "table" then
+                summary.status = nil
+                summary.modified = os.date("%Y-%m-%d", os.time())
+                ds:saveSetting("summary", summary)
+            end
+            if ds.delSetting then
+                ds:delSetting("percent_finished")
+                ds:delSetting("last_page")
+                ds:delSetting("last_xpointer")
+            else
+                ds:saveSetting("percent_finished", nil)
+                ds:saveSetting("last_page", nil)
+                ds:saveSetting("last_xpointer", nil)
+            end
+        end
+        if ds.flush then ds:flush() end
+    end
+
+    pcall(function()
+        local applied_live = false
+        local ok_rui, ReaderUI = pcall(require, "apps/reader/readerui")
+        if ok_rui and ReaderUI and ReaderUI.instance and ReaderUI.instance.document
+                and ReaderUI.instance.document.file == local_path
+                and ReaderUI.instance.doc_settings then
+            apply_to_doc_settings(ReaderUI.instance.doc_settings)
+            applied_live = true
+        end
+        if not applied_live then
+            local DocSettings = require("docsettings")
+            if is_read or (DocSettings.hasSidecarFile and DocSettings:hasSidecarFile(local_path)) then
+                local ds = DocSettings:open(local_path)
+                apply_to_doc_settings(ds)
+            end
+        end
+    end)
+
+    pcall(function()
+        local BookList = require("ui/widget/booklist")
+        if BookList and BookList.setBookInfoCacheProperty then
+            BookList.setBookInfoCacheProperty(local_path, "status", is_read and "complete" or nil)
+            BookList.setBookInfoCacheProperty(local_path, "percent_finished", is_read and 1 or nil)
+        end
+    end)
+end
+
+-- Mark a single Komga book/chapter as read (is_read = true) or unread (is_read = false).
+function KomgaSync:markBookReadStatus(book, is_read, opts)
+    opts = opts or {}
+    if not self.plugin.api then return false, "Plugin not configured." end
+    local book_id = type(book) == "table" and book.id or book
+    if type(book_id) ~= "string" or book_id == "" then return false, "Invalid book ID" end
+
+    local _ = self.plugin.i18n._
+    local T = self.plugin.i18n.T
+
+    local ok, err
+    if is_read then
+        ok, err = self.plugin.api:mark_book_read(book_id)
+    else
+        ok, err = self.plugin.api:mark_book_unread(book_id)
+    end
+
+    if not ok then
+        logger.err("[Komga Sync] Failed to mark book read status:", tostring(book_id), tostring(err))
+        if not opts.quiet then
+            self.plugin:notify(T(_("Failed to update read status: %1"), tostring(err or "Unknown error")), "error")
+        end
+        return false, err
+    end
+
+    local prev_state = nil
+    if type(book) == "table" then
+        if type(book.readProgress) ~= "table" then
+            prev_state = "unread"
+        elseif book.readProgress.completed == true then
+            prev_state = "finished"
+        else
+            prev_state = "reading"
+        end
+    end
+
+    local local_path = opts.local_path or self:getExistingLocalPath(type(book) == "table" and book or { id = book_id })
+    if local_path then
+        self:setLocalBookReadStatus(local_path, is_read)
+    end
+
+    if self.plugin.bookshelf and self.plugin.bookshelf.updateBookReadStatus then
+        pcall(self.plugin.bookshelf.updateBookReadStatus, book_id, is_read,
+            type(book) == "table" and book or nil, opts.skip_notify, prev_state)
+    end
+
+    if type(book) == "table" then
+        if is_read then
+            local pages = type(book.media) == "table" and tonumber(book.media.pagesCount) or nil
+            book.readProgress = {
+                page = pages or 1,
+                completed = true,
+            }
+        else
+            book.readProgress = nil
+        end
+    end
+
+    if not opts.quiet then
+        self.plugin:notify(is_read and _("Marked as read") or _("Marked as unread"), "info")
+    end
+    return true
+end
+
+-- Bulk mark multiple books/chapters as read or unread.
+function KomgaSync:markBooksReadStatus(books, is_read, opts)
+    opts = opts or {}
+    if type(books) ~= "table" or #books == 0 then return 0, 0 end
+
+    local _ = self.plugin.i18n._
+    local T = self.plugin.i18n.T
+    local ok_count, fail_count = 0, 0
+
+    for _, book in ipairs(books) do
+        local ok = self:markBookReadStatus(book, is_read, { quiet = true, skip_notify = true })
+        if ok then
+            ok_count = ok_count + 1
+        else
+            fail_count = fail_count + 1
+        end
+    end
+
+    if ok_count > 0 and self.plugin.bookshelf and self.plugin.bookshelf.notifyChanged then
+        pcall(self.plugin.bookshelf.notifyChanged)
+    end
+
+    if not opts.quiet then
+        if fail_count > 0 then
+            self.plugin:notify(T(_("Failed to update %1 of %2 books"), fail_count, #books), "error")
+        elseif ok_count == 1 then
+            self.plugin:notify(is_read and _("Marked as read") or _("Marked as unread"), "info")
+        elseif ok_count > 1 then
+            self.plugin:notify(T(is_read and _("Marked %1 books as read") or _("Marked %1 books as unread"), ok_count), "info")
+        end
+    end
+    return ok_count, fail_count
+end
+
+-- Mark an entire Komga series as read (is_read = true) or unread (is_read = false).
+function KomgaSync:markSeriesReadStatus(series, is_read, opts)
+    opts = opts or {}
+    if not self.plugin.api then return false, "Plugin not configured." end
+    local series_id = type(series) == "table" and series.id or series
+    if type(series_id) ~= "string" or series_id == "" then return false, "Invalid series ID" end
+
+    local _ = self.plugin.i18n._
+    local T = self.plugin.i18n.T
+
+    local ok, err
+    if is_read then
+        ok, err = self.plugin.api:mark_series_read(series_id)
+    else
+        ok, err = self.plugin.api:mark_series_unread(series_id)
+    end
+
+    if not ok then
+        logger.err("[Komga Sync] Failed to mark series read status:", tostring(series_id), tostring(err))
+        if not opts.quiet then
+            self.plugin:notify(T(_("Failed to update read status: %1"), tostring(err or "Unknown error")), "error")
+        end
+        return false, err
+    end
+
+    if type(series) == "table" and type(series.booksCount) == "number" then
+        if is_read then
+            series.booksReadCount = series.booksCount
+            series.booksUnreadCount = 0
+            series.booksInProgressCount = 0
+        else
+            series.booksReadCount = 0
+            series.booksUnreadCount = series.booksCount
+            series.booksInProgressCount = 0
+        end
+    end
+
+    -- Collect any known books in this series so their local .sdr files stay in sync
+    local seen_ids = {}
+    local series_books = {}
+    local function add_books(list)
+        if type(list) ~= "table" then return end
+        for _, b in ipairs(list) do
+            if type(b) == "table" and type(b.id) == "string" and not seen_ids[b.id] then
+                seen_ids[b.id] = true
+                series_books[#series_books + 1] = b
+            end
+        end
+    end
+
+    if type(opts.books) == "table" then
+        for _, b in ipairs(opts.books) do
+            if type(b) == "table" then
+                if is_read then
+                    local pages = type(b.media) == "table" and tonumber(b.media.pagesCount) or nil
+                    b.readProgress = { page = pages or 1, completed = true }
+                else
+                    b.readProgress = nil
+                end
+            end
+        end
+        add_books(opts.books)
+    end
+    if self.plugin.book_index and self.plugin.book_index.booksInSeries then
+        local ok_idx, indexed = pcall(self.plugin.book_index.booksInSeries, series_id)
+        if ok_idx then add_books(indexed) end
+    end
+    if self.plugin.bookshelf and self.plugin.bookshelf.getCachedSeriesBooks then
+        local ok_bs, cached = pcall(self.plugin.bookshelf.getCachedSeriesBooks, series_id)
+        if ok_bs then add_books(cached) end
+    end
+
+    for _, b in ipairs(series_books) do
+        local local_path = self:getExistingLocalPath(b, b.seriesTitle)
+        if local_path then
+            self:setLocalBookReadStatus(local_path, is_read)
+        end
+    end
+
+    if self.plugin.bookshelf and self.plugin.bookshelf.updateSeriesReadStatus then
+        pcall(self.plugin.bookshelf.updateSeriesReadStatus, series_id, is_read)
+    end
+
+    if not opts.quiet then
+        self.plugin:notify(is_read and _("Marked series as read") or _("Marked series as unread"), "info")
+    end
+    return true
+end
+
 -- Helper to check if a filename has a valid (non-numeric) file extension
 local function has_valid_extension(name)
     local matched_ext = name:match("%.([a-zA-Z0-9]+)$")

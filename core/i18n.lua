@@ -181,7 +181,26 @@ local translations = {
         ["Sync & Reading"] = "同步与阅读",
         ["Display & Appearance"] = "显示与外观",
         ["Cache"] = "缓存",
-        ["Separate Libraries into Subfolders"] = "按媒体库分文件夹下载"
+        ["Separate Libraries into Subfolders"] = "按媒体库分文件夹下载",
+        ["Book Options"] = "书籍选项",
+        ["Series Options"] = "系列选项",
+        ["Mark as Read"] = "标记为已读",
+        ["Mark as Unread"] = "标记为未读",
+        ["Mark '%1' as Read"] = "将 '%1' 标记为已读",
+        ["Mark '%1' as Unread"] = "将 '%1' 标记为未读",
+        ["Mark %1 selected books as Read"] = "将选中的 %1 本书标记为已读",
+        ["Mark %1 selected books as Unread"] = "将选中的 %1 本书标记为未读",
+        ["Mark Series as Read"] = "将系列标记为已读",
+        ["Mark Series as Unread"] = "将系列标记为未读",
+        ["Marked as read"] = "已标记为已读",
+        ["Marked as unread"] = "已标记为未读",
+        ["Marked %1 books as read"] = "已将 %1 本书标记为已读",
+        ["Marked %1 books as unread"] = "已将 %1 本书标记为未读",
+        ["Marked series as read"] = "已将系列标记为已读",
+        ["Marked series as unread"] = "已将系列标记为未读",
+        ["Failed to update read status: %1"] = "更新阅读状态失败：%1",
+        ["Failed to update %1 of %2 books"] = "更新失败：%1 / %2 本书",
+        ["%1/%2 read"] = "已读 %1/%2"
     }
 }
 
@@ -361,7 +380,26 @@ translations["zh_TW"] = {
     ["Sync & Reading"] = "同步與閱讀",
     ["Display & Appearance"] = "顯示與外觀",
     ["Cache"] = "快取",
-    ["Separate Libraries into Subfolders"] = "按媒體庫分資料夾下載"
+    ["Separate Libraries into Subfolders"] = "按媒體庫分資料夾下載",
+    ["Book Options"] = "書籍選項",
+    ["Series Options"] = "系列選項",
+    ["Mark as Read"] = "標記為已讀",
+    ["Mark as Unread"] = "標記為未讀",
+    ["Mark '%1' as Read"] = "將 '%1' 標記為已讀",
+    ["Mark '%1' as Unread"] = "將 '%1' 標記為未讀",
+    ["Mark %1 selected books as Read"] = "將選中的 %1 本書標記為已讀",
+    ["Mark %1 selected books as Unread"] = "將選中的 %1 本書標記為未讀",
+    ["Mark Series as Read"] = "將系列標記為已讀",
+    ["Mark Series as Unread"] = "將系列標記為未讀",
+    ["Marked as read"] = "已標記為已讀",
+    ["Marked as unread"] = "已標記為未讀",
+    ["Marked %1 books as read"] = "已將 %1 本書標記為已讀",
+    ["Marked %1 books as unread"] = "已將 %1 本書標記為未讀",
+    ["Marked series as read"] = "已將系列標記為已讀",
+    ["Marked series as unread"] = "已將系列標記為未讀",
+    ["Failed to update read status: %1"] = "更新閱讀狀態失敗：%1",
+    ["Failed to update %1 of %2 books"] = "更新失敗：%1 / %2 本書",
+    ["%1/%2 read"] = "已讀 %1/%2"
 }
 
 -- Japanese
@@ -540,7 +578,26 @@ translations["ja"] = {
     ["Sync & Reading"] = "同期と読書設定",
     ["Display & Appearance"] = "表示と外観",
     ["Cache"] = "キャッシュ",
-    ["Separate Libraries into Subfolders"] = "ライブラリごとにサブフォルダを分ける"
+    ["Separate Libraries into Subfolders"] = "ライブラリごとにサブフォルダを分ける",
+    ["Book Options"] = "本のオプション",
+    ["Series Options"] = "シリーズのオプション",
+    ["Mark as Read"] = "既読にする",
+    ["Mark as Unread"] = "未読にする",
+    ["Mark '%1' as Read"] = "「%1」を既読にする",
+    ["Mark '%1' as Unread"] = "「%1」を未読にする",
+    ["Mark %1 selected books as Read"] = "選択した %1 冊を既読にする",
+    ["Mark %1 selected books as Unread"] = "選択した %1 冊を未読にする",
+    ["Mark Series as Read"] = "シリーズを既読にする",
+    ["Mark Series as Unread"] = "シリーズを未読にする",
+    ["Marked as read"] = "既読にしました",
+    ["Marked as unread"] = "未読にしました",
+    ["Marked %1 books as read"] = "%1 冊を既読にしました",
+    ["Marked %1 books as unread"] = "%1 冊を未読にしました",
+    ["Marked series as read"] = "シリーズを既読にしました",
+    ["Marked series as unread"] = "シリーズを未読にしました",
+    ["Failed to update read status: %1"] = "読書状況の更新に失敗しました: %1",
+    ["Failed to update %1 of %2 books"] = "%2 冊中 %1 冊の更新に失敗しました",
+    ["%1/%2 read"] = "%1/%2 既読"
 }
 
 -- Spanish
@@ -719,7 +776,26 @@ translations["es"] = {
     ["Sync & Reading"] = "Sincronización y lectura",
     ["Display & Appearance"] = "Pantalla y apariencia",
     ["Cache"] = "Caché",
-    ["Separate Libraries into Subfolders"] = "Separar bibliotecas en subcarpetas"
+    ["Separate Libraries into Subfolders"] = "Separar bibliotecas en subcarpetas",
+    ["Book Options"] = "Opciones del libro",
+    ["Series Options"] = "Opciones de la serie",
+    ["Mark as Read"] = "Marcar como leído",
+    ["Mark as Unread"] = "Marcar como no leído",
+    ["Mark '%1' as Read"] = "Marcar '%1' como leído",
+    ["Mark '%1' as Unread"] = "Marcar '%1' como no leído",
+    ["Mark %1 selected books as Read"] = "Marcar %1 libros seleccionados como leídos",
+    ["Mark %1 selected books as Unread"] = "Marcar %1 libros seleccionados como no leídos",
+    ["Mark Series as Read"] = "Marcar serie como leída",
+    ["Mark Series as Unread"] = "Marcar serie como no leída",
+    ["Marked as read"] = "Marcado como leído",
+    ["Marked as unread"] = "Marcado como no leído",
+    ["Marked %1 books as read"] = "%1 libros marcados como leídos",
+    ["Marked %1 books as unread"] = "%1 libros marcados como no leídos",
+    ["Marked series as read"] = "Serie marcada como leída",
+    ["Marked series as unread"] = "Serie marcada como no leída",
+    ["Failed to update read status: %1"] = "Error al actualizar el estado de lectura: %1",
+    ["Failed to update %1 of %2 books"] = "Error al actualizar %1 de %2 libros",
+    ["%1/%2 read"] = "%1/%2 leídos"
 }
 
 -- Fallbacks for Chinese variants

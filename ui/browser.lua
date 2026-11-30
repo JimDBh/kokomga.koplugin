@@ -266,6 +266,22 @@ local function toggleTitleButtons(browser, opts)
                     end,
                     align = "left",
                 } })
+                table.insert(buttons, { {
+                    text = _("Mark Series as Read"),
+                    callback = function()
+                        if browser.menu_dialog then UIManager:close(browser.menu_dialog) end
+                        browser:markCurrentSeriesReadStatus(opts.series_id, true)
+                    end,
+                    align = "left",
+                } })
+                table.insert(buttons, { {
+                    text = _("Mark Series as Unread"),
+                    callback = function()
+                        if browser.menu_dialog then UIManager:close(browser.menu_dialog) end
+                        browser:markCurrentSeriesReadStatus(opts.series_id, false)
+                    end,
+                    align = "left",
+                } })
             end
             
             browser.menu_dialog = ButtonDialog:new{
@@ -983,7 +999,159 @@ function KomgaBrowser:onBookSelect(book)
     self:updateItems()
 end
 
+local function bookReadState(book)
+    if type(book) ~= "table" or type(book.readProgress) ~= "table" then
+        return "unread"
+    end
+    if book.readProgress.completed == true then
+        return "finished"
+    end
+    return "reading"
+end
+
+local function clampSeriesCount(n, total)
+    if n < 0 then return 0 end
+    if total and n > total then return total end
+    return n
+end
+
+function KomgaBrowser:_adjustCachedSeriesInPaths(series_id, old_state, new_state)
+    if type(series_id) ~= "string" or series_id == "" or not old_state or not new_state or old_state == new_state then
+        return
+    end
+    if type(self.paths) ~= "table" then return end
+    for _, path in ipairs(self.paths) do
+        if type(path) == "table" and type(path.item_table) == "table" then
+            for _, item in ipairs(path.item_table) do
+                local s = type(item) == "table" and item.series
+                if type(s) == "table" and s.id == series_id and type(s.booksCount) == "number" then
+                    local total = s.booksCount
+                    local read = tonumber(s.booksReadCount) or 0
+                    local unread = tonumber(s.booksUnreadCount) or 0
+                    local in_prog = tonumber(s.booksInProgressCount) or 0
+                    if old_state == "finished" then read = read - 1
+                    elseif old_state == "reading" then in_prog = in_prog - 1
+                    else unread = unread - 1 end
+                    if new_state == "finished" then read = read + 1
+                    elseif new_state == "reading" then in_prog = in_prog + 1
+                    else unread = unread + 1 end
+                    s.booksReadCount = clampSeriesCount(read, total)
+                    s.booksUnreadCount = clampSeriesCount(unread, total)
+                    s.booksInProgressCount = clampSeriesCount(in_prog, total)
+                end
+            end
+        end
+    end
+end
+
+function KomgaBrowser:_setCachedSeriesInPaths(series_id, is_read)
+    if type(series_id) ~= "string" or series_id == "" or type(self.paths) ~= "table" then
+        return
+    end
+    for _, path in ipairs(self.paths) do
+        if type(path) == "table" and type(path.item_table) == "table" then
+            for _, item in ipairs(path.item_table) do
+                local s = type(item) == "table" and item.series
+                if type(s) == "table" and s.id == series_id and type(s.booksCount) == "number" then
+                    if is_read then
+                        s.booksReadCount = s.booksCount
+                        s.booksUnreadCount = 0
+                        s.booksInProgressCount = 0
+                    else
+                        s.booksReadCount = 0
+                        s.booksUnreadCount = s.booksCount
+                        s.booksInProgressCount = 0
+                    end
+                end
+            end
+        end
+    end
+end
+
+function KomgaBrowser:markCurrentSeriesReadStatus(series_id, is_read)
+    if type(series_id) ~= "string" or series_id == "" then return end
+    local books = {}
+    if type(self.item_table) == "table" then
+        for _, item in ipairs(self.item_table) do
+            if type(item) == "table" and type(item.book) == "table" then
+                table.insert(books, item.book)
+            end
+        end
+    end
+    local NetworkMgr = require("ui/network/manager")
+    NetworkMgr:runWhenOnline(function()
+        local ok = self.plugin.sync:markSeriesReadStatus(series_id, is_read, { books = books })
+        if ok then
+            self:_setCachedSeriesInPaths(series_id, is_read)
+            self.selected_books = {}
+            self:updateItems()
+        end
+    end)
+end
+
+function KomgaBrowser:_showSeriesHoldMenu(series)
+    if type(series) ~= "table" or type(series.id) ~= "string" then return end
+    local _ = self.plugin.i18n._
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local buttons = {}
+
+    local total = tonumber(series.booksCount)
+    local read = tonumber(series.booksReadCount) or 0
+    local unread = tonumber(series.booksUnreadCount)
+    local in_progress = tonumber(series.booksInProgressCount) or 0
+    local is_fully_read = total and total > 0 and read >= total
+        and (unread == nil or unread == 0) and in_progress == 0
+    local is_fully_unread = total and read == 0 and in_progress == 0
+
+    local function markSeries(is_read)
+        UIManager:close(dialog)
+        local NetworkMgr = require("ui/network/manager")
+        NetworkMgr:runWhenOnline(function()
+            local ok = self.plugin.sync:markSeriesReadStatus(series, is_read)
+            if ok then
+                self:_setCachedSeriesInPaths(series.id, is_read)
+                self:updateItems()
+            end
+        end)
+    end
+
+    if not is_fully_read then
+        table.insert(buttons, { {
+            text = _("Mark Series as Read"),
+            callback = function() markSeries(true) end,
+            align = "left",
+        } })
+    end
+    if not is_fully_unread then
+        table.insert(buttons, { {
+            text = _("Mark Series as Unread"),
+            callback = function() markSeries(false) end,
+            align = "left",
+        } })
+    end
+    table.insert(buttons, { {
+        text = _("Cancel"),
+        callback = function() UIManager:close(dialog) end,
+        align = "center",
+    } })
+
+    local title = (type(series.metadata) == "table" and series.metadata.title)
+        or series.name or _("Series Options")
+    dialog = ButtonDialog:new{
+        title = title,
+        buttons = buttons,
+        shrink_unneeded_width = true,
+    }
+    UIManager:show(dialog)
+end
+
 function KomgaBrowser:onMenuHold(entry)
+    if entry and (entry.cover_type == "series" or entry.series ~= nil) then
+        self:_showSeriesHoldMenu(entry.series or entry)
+        return
+    end
+
     local is_book = false
     if entry then
         if entry.cover_type == "book" or entry.book ~= nil then
@@ -1144,6 +1312,101 @@ function KomgaBrowser:onMenuHold(entry)
             } })
         end
     end
+
+    -- Read / Unread options for the held book and any selected books
+    local read_buttons = {}
+    if target_book then
+        local title = target_book.metadata and target_book.metadata.title or target_book.name or "this book"
+        local target_state = bookReadState(target_book)
+        local function markTarget(is_read)
+            UIManager:close(dialog)
+            local NetworkMgr = require("ui/network/manager")
+            NetworkMgr:runWhenOnline(function()
+                local old_state = bookReadState(target_book)
+                local ok = self.plugin.sync:markBookReadStatus(target_book, is_read)
+                if ok then
+                    local new_state = is_read and "finished" or "unread"
+                    self:_adjustCachedSeriesInPaths(target_book.seriesId, old_state, new_state)
+                    self:updateItems()
+                end
+            end)
+        end
+
+        if target_state ~= "finished" then
+            table.insert(read_buttons, { {
+                text = T(_("Mark '%1' as Read"), title),
+                callback = function() markTarget(true) end,
+                align = "left",
+            } })
+        end
+        if target_state ~= "unread" then
+            table.insert(read_buttons, { {
+                text = T(_("Mark '%1' as Unread"), title),
+                callback = function() markTarget(false) end,
+                align = "left",
+            } })
+        end
+    end
+
+    if #selected_list > 0 then
+        local selected_to_mark_read = {}
+        local selected_to_mark_unread = {}
+        for _, b in ipairs(selected_list) do
+            local st = bookReadState(b)
+            if st ~= "finished" then
+                table.insert(selected_to_mark_read, b)
+            end
+            if st ~= "unread" then
+                table.insert(selected_to_mark_unread, b)
+            end
+        end
+
+        local function markSelected(list, is_read)
+            UIManager:close(dialog)
+            local NetworkMgr = require("ui/network/manager")
+            NetworkMgr:runWhenOnline(function()
+                local prev_states = {}
+                for _, b in ipairs(list) do
+                    prev_states[b] = bookReadState(b)
+                end
+                local ok_count = self.plugin.sync:markBooksReadStatus(list, is_read)
+                if ok_count and ok_count > 0 then
+                    local new_state = is_read and "finished" or "unread"
+                    for _, b in ipairs(list) do
+                        if bookReadState(b) == new_state then
+                            self:_adjustCachedSeriesInPaths(b.seriesId, prev_states[b], new_state)
+                        end
+                    end
+                    self.selected_books = {}
+                    self:updateItems()
+                end
+            end)
+        end
+
+        if #selected_to_mark_read > 0 then
+            table.insert(read_buttons, { {
+                text = T(_("Mark %1 selected books as Read"), #selected_to_mark_read),
+                callback = function() markSelected(selected_to_mark_read, true) end,
+                align = "left",
+            } })
+        end
+        if #selected_to_mark_unread > 0 then
+            table.insert(read_buttons, { {
+                text = T(_("Mark %1 selected books as Unread"), #selected_to_mark_unread),
+                callback = function() markSelected(selected_to_mark_unread, false) end,
+                align = "left",
+            } })
+        end
+    end
+
+    if #read_buttons > 0 then
+        if #buttons > 0 then
+            table.insert(buttons, {})
+        end
+        for _, row in ipairs(read_buttons) do
+            table.insert(buttons, row)
+        end
+    end
     
     -- Option 4: "Cancel"
     table.insert(buttons, { {
@@ -1155,7 +1418,7 @@ function KomgaBrowser:onMenuHold(entry)
     } })
     
     dialog = ButtonDialog:new{
-        title = _("Bulk Download Options"),
+        title = _("Book Options"),
         buttons = buttons,
         shrink_unneeded_width = true,
     }

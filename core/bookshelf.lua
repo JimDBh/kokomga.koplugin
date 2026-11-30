@@ -856,6 +856,7 @@ local function seriesItem(dto)
         komga_series_id = dto.id,
         komga_series_title = title,
         komga_series_summary = dto.summary,
+        komga_series_dto = dto,
     }
 end
 
@@ -1244,15 +1245,61 @@ local function infoHeader(record, width)
     return group
 end
 
+local function findCachedBook(book_id)
+    if type(book_id) ~= "string" or book_id == "" then return nil end
+    local s = store()
+    for _, sec_name in ipairs({ "series", "lists" }) do
+        local sec = s:readSetting(sec_name)
+        if type(sec) == "table" then
+            for _, entry in pairs(sec) do
+                if type(entry) == "table" and type(entry.items) == "table" then
+                    for _, item in ipairs(entry.items) do
+                        if type(item) == "table" and item.id == book_id and item.name then
+                            return item
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function findCachedSeries(series_id)
+    if type(series_id) ~= "string" or series_id == "" then return nil end
+    local s = store()
+    for _, sec_name in ipairs({ "pages", "lists", "collections" }) do
+        local sec = s:readSetting(sec_name)
+        if type(sec) == "table" then
+            for key, entry in pairs(sec) do
+                if (sec_name ~= "lists" or listItemType(key) == "series")
+                        and type(entry) == "table" and type(entry.items) == "table" then
+                    for _, item in ipairs(entry.items) do
+                        if type(item) == "table" and item.id == series_id then
+                            return item
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- A Komga book's details, with Open for a downloaded book or the download for
--- one that is not. `open` opens a file through Bookshelf, or is nil.
+-- one that is not, plus read/unread actions. `open` opens a file through
+-- Bookshelf, or is nil.
 local function showBookInfo(plugin, record, open)
     local _ = plugin.i18n._
     local ButtonDialog = require("ui/widget/buttondialog")
     local dialog
     local buttons = {}
 
-    local local_path = localPathIfDownloaded(plugin, record.komga_dto or {})
+    local book_id = bookIdOf(record)
+    local dto = asTable(record.komga_dto) or (book_id and findCachedBook(book_id))
+    local local_path = localPathIfDownloaded(plugin, dto or {})
+    local status = dto and select(1, bookStatus(dto, local_path)) or record.status or "unread"
+
     if local_path then
         if open then
             buttons[#buttons + 1] = { {
@@ -1263,7 +1310,7 @@ local function showBookInfo(plugin, record, open)
                 end,
             } }
         end
-    elseif bookIdOf(record) then
+    elseif book_id then
         buttons[#buttons + 1] = { {
             text = open and _("Download & Open") or _("Download"),
             callback = function()
@@ -1272,6 +1319,41 @@ local function showBookInfo(plugin, record, open)
             end,
         } }
     end
+
+    if book_id then
+        local function markBook(is_read)
+            UIManager:close(dialog)
+            local NetworkMgr = require("ui/network/manager")
+            NetworkMgr:runWhenOnline(function()
+                local live = livePlugin() or plugin
+                local ok = live.sync:markBookReadStatus(dto or book_id, is_read, {
+                    local_path = local_path,
+                })
+                if ok then
+                    local new_status = is_read and "finished" or "unread"
+                    local new_pct = is_read and 1 or nil
+                    record.status = new_status
+                    record.read_status = new_status
+                    record.book_pct = new_pct
+                    record.percent_finished = new_pct
+                end
+            end)
+        end
+
+        if status ~= "finished" then
+            buttons[#buttons + 1] = { {
+                text = _("Mark as Read"),
+                callback = function() markBook(true) end,
+            } }
+        end
+        if status ~= "unread" then
+            buttons[#buttons + 1] = { {
+                text = _("Mark as Unread"),
+                callback = function() markBook(false) end,
+            } }
+        end
+    end
+
     buttons[#buttons + 1] = { {
         text = _("Close"),
         callback = function() UIManager:close(dialog) end,
@@ -1281,6 +1363,111 @@ local function showBookInfo(plugin, record, open)
     local ok, header = pcall(infoHeader, record, dialog:getAddedWidgetAvailableWidth())
     if ok and header then dialog:addWidget(header) end
     UIManager:show(dialog)
+end
+
+-- Long-press dialog for a Komga series folder tile in Bookshelf: lets the user
+-- open the series or mark the whole series as read / unread.
+local function showSeriesInfo(plugin, rec, bw)
+    local series_id = type(rec) == "table" and asString(rec.komga_series_id)
+    if not series_id then return end
+
+    local _ = plugin.i18n._
+    local T = plugin.i18n.T
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local buttons = {}
+
+    local dto = asTable(rec.komga_series_dto) or findCachedSeries(series_id)
+    local total = (dto and asNumber(dto.booksCount)) or asNumber(rec.finished_total) or asNumber(rec.book_count)
+    local read = (dto and asNumber(dto.booksReadCount)) or asNumber(rec.finished_count)
+    local unread = dto and asNumber(dto.booksUnreadCount)
+    local in_progress = dto and asNumber(dto.booksInProgressCount)
+    local is_fully_read = total and total > 0 and read and read >= total
+        and (not unread or unread == 0) and (not in_progress or in_progress == 0)
+    local is_fully_unread = total and (not read or read == 0) and (not in_progress or in_progress == 0)
+
+    if bw and type(bw._expandSourceNav) == "function" then
+        buttons[#buttons + 1] = { {
+            text = _("Open"),
+            callback = function()
+                UIManager:close(dialog)
+                bw:_expandSourceNav(rec)
+            end,
+        } }
+    end
+
+    local function markSeries(is_read)
+        UIManager:close(dialog)
+        local NetworkMgr = require("ui/network/manager")
+        NetworkMgr:runWhenOnline(function()
+            local live = livePlugin() or plugin
+            local ok = live.sync:markSeriesReadStatus(dto or series_id, is_read)
+            if ok and total and total > 0 then
+                rec.finished_count = is_read and total or 0
+                rec.finished_total = total
+                rec.book_count = total
+            end
+        end)
+    end
+
+    if not is_fully_read then
+        buttons[#buttons + 1] = { {
+            text = _("Mark Series as Read"),
+            callback = function() markSeries(true) end,
+        } }
+    end
+    if not is_fully_unread then
+        buttons[#buttons + 1] = { {
+            text = _("Mark Series as Unread"),
+            callback = function() markSeries(false) end,
+        } }
+    end
+
+    buttons[#buttons + 1] = { {
+        text = _("Close"),
+        callback = function() UIManager:close(dialog) end,
+    } }
+
+    local progress_line = nil
+    if total and total > 0 then
+        progress_line = T(_("%1/%2 read"), read or 0, total)
+    end
+    local header_record = {
+        display_title = rec.komga_series_title or rec.title or (dto and dto.title) or "",
+        author = progress_line,
+        description = nonEmpty(rec.komga_series_summary)
+            or nonEmpty(dto and dto.summary)
+            or seriesSummary(series_id),
+    }
+
+    dialog = ButtonDialog:new{ buttons = buttons }
+    local ok, header = pcall(infoHeader, header_record, dialog:getAddedWidgetAvailableWidth())
+    if ok and header then dialog:addWidget(header) end
+    UIManager:show(dialog)
+end
+
+-- Bookshelf SOURCE_API 1 does not yet offer a folder-hold hook for fetch-mode
+-- sources (BookshelfWidget:_openOpdsNavMenu returns early for source_nav).
+-- Once BookshelfWidget is already loaded, wrap _openOpdsNavMenu solely for
+-- Komga series tiles so long-pressing a series opens showSeriesInfo.
+local function installSeriesHoldHook()
+    local BW = package.loaded["lib/bookshelf_widget"]
+    if type(BW) ~= "table" or type(BW._openOpdsNavMenu) ~= "function"
+            or rawget(BW, "_kokomga_nav_menu_hooked") then
+        return
+    end
+    BW._kokomga_nav_menu_hooked = true
+    local orig_openOpdsNavMenu = BW._openOpdsNavMenu
+    BW._openOpdsNavMenu = function(self, rec)
+        if type(rec) == "table" and rec.source_nav and asString(rec.komga_series_id) then
+            local plugin = livePlugin()
+            if plugin then
+                showSeriesInfo(plugin, rec, self)
+                return
+            end
+        end
+        return orig_openOpdsNavMenu(self, rec)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1658,6 +1845,7 @@ local SPEC = {
     -- Answers from the cache; anything stale or missing is fetched in the
     -- background, and notifyChanged has Bookshelf ask again once it lands.
     fetch = function(source, drill, offset, limit)
+        installSeriesHoldHook()
         local plugin = livePlugin()
         local spec = plugin and specFor(source, drill)
         if not spec then return {}, 0 end
@@ -1674,6 +1862,7 @@ local SPEC = {
     -- Called on the tap, before Bookshelf drills in: a folder opened for the
     -- first time is loaded here, so the drill draws it complete.
     open_folder = function(folder)
+        installSeriesHoldHook()
         local entry, spec
         if folder.komga_series_id then
             entry = {
@@ -1711,6 +1900,7 @@ local SPEC = {
     end,
 
     info = function(book, ctx)
+        installSeriesHoldHook()
         local plugin = livePlugin()
         if plugin then showBookInfo(plugin, book, ctx and ctx.open) end
     end,
@@ -1744,6 +1934,7 @@ function KomgaBookshelf.register(ui, plugin)
     registered = true
     registered_plugin = plugin or registered_plugin
     registered_bookshelf = bookshelf
+    installSeriesHoldHook()
     -- A Komga shelf drawn before any kokomga instance was ready came up empty:
     -- have it asked again. Only then -- a redraw on every kokomga start would
     -- repaint a shelf parked under the book being opened.
@@ -1758,35 +1949,291 @@ function KomgaBookshelf.isAvailable()
     return registered
 end
 
+KomgaBookshelf.notifyChanged = notifyChanged
+
+function KomgaBookshelf.getCachedSeriesBooks(series_id)
+    if type(series_id) ~= "string" or series_id == "" then return {} end
+    local entry = readEntry("series", series_id)
+    return type(entry) == "table" and type(entry.items) == "table" and entry.items or {}
+end
+
+local function readProgressState(rp)
+    if type(rp) ~= "table" then return "unread" end
+    if rp.completed == true then return "finished" end
+    return "reading"
+end
+
+local function clampCount(n, total)
+    if n < 0 then return 0 end
+    if total and n > total then return total end
+    return n
+end
+
+local function adjustSeriesCounts(series_dto, old_state, new_state)
+    if type(series_dto) ~= "table" or not old_state or not new_state or old_state == new_state then
+        return false
+    end
+    local total = asNumber(series_dto.booksCount)
+    if not total then return false end
+    local read = asNumber(series_dto.booksReadCount) or 0
+    local unread = asNumber(series_dto.booksUnreadCount) or 0
+    local in_prog = asNumber(series_dto.booksInProgressCount) or 0
+
+    if old_state == "finished" then read = read - 1
+    elseif old_state == "reading" then in_prog = in_prog - 1
+    else unread = unread - 1 end
+
+    if new_state == "finished" then read = read + 1
+    elseif new_state == "reading" then in_prog = in_prog + 1
+    else unread = unread + 1 end
+
+    series_dto.booksReadCount = clampCount(read, total)
+    series_dto.booksUnreadCount = clampCount(unread, total)
+    series_dto.booksInProgressCount = clampCount(in_prog, total)
+    return true
+end
+
+local function markDynamicListsStale(lists)
+    if type(lists) ~= "table" then return false end
+    local changed = false
+    for _, key in ipairs({ "keep_reading", "on_deck", "recent_series" }) do
+        if type(lists[key]) == "table" and lists[key].fetched_at ~= 0 then
+            lists[key].fetched_at = 0
+            changed = true
+        end
+    end
+    return changed
+end
+
+local function markReadFilteredPagesStale(pages)
+    if type(pages) ~= "table" then return false end
+    local changed = false
+    for k, entry in pairs(pages) do
+        if type(k) == "string" and type(entry) == "table" and entry.fetched_at ~= 0 then
+            local sort_part, read_part = k:match("^([^|]*)|([^|]*)")
+            if (read_part and read_part ~= "") or sort_part == "readDate,desc" then
+                entry.fetched_at = 0
+                changed = true
+            end
+        end
+    end
+    return changed
+end
+
+local function applyBookProgress(book_id, new_progress, book_meta, skip_notify, fallback_old_state)
+    if type(book_id) ~= "string" or book_id == "" then return end
+    local s = store()
+    local touched = {}
+    local series_id = type(book_meta) == "table" and asString(book_meta.seriesId) or nil
+    local old_state = nil
+    local new_state = readProgressState(new_progress)
+
+    for _, sec_name in ipairs({ "series", "lists" }) do
+        local sec = s:readSetting(sec_name)
+        if type(sec) == "table" then
+            local sec_changed = false
+            for key, entry in pairs(sec) do
+                if (sec_name == "series" or listItemType(key) == "book")
+                        and type(entry) == "table" and type(entry.items) == "table" then
+                    for i = #entry.items, 1, -1 do
+                        local item = entry.items[i]
+                        if type(item) == "table" and item.id == book_id then
+                            if old_state == nil then
+                                old_state = readProgressState(item.readProgress)
+                            end
+                            if not series_id then
+                                series_id = asString(item.seriesId)
+                            end
+                            if new_progress then
+                                local p = asNumber(new_progress.page)
+                                local total_pages = type(item.media) == "table" and asNumber(item.media.pagesCount) or nil
+                                if new_progress.completed and total_pages then
+                                    p = total_pages
+                                end
+                                item.readProgress = {
+                                    page = p or total_pages or 1,
+                                    completed = new_progress.completed == true,
+                                }
+                            else
+                                item.readProgress = nil
+                            end
+                            if sec_name == "lists" and key == "keep_reading" and new_state ~= "reading" then
+                                table.remove(entry.items, i)
+                            end
+                            sec_changed = true
+                        end
+                    end
+                end
+            end
+            if sec_name == "lists" and ((old_state or fallback_old_state) ~= new_state or new_state ~= "reading") then
+                if markDynamicListsStale(sec) then sec_changed = true end
+            end
+            if sec_changed then
+                touched[sec_name] = sec
+            end
+        end
+    end
+
+    old_state = old_state or fallback_old_state
+
+    if series_id and old_state and old_state ~= new_state then
+        for _, sec_name in ipairs({ "lists", "pages", "collections" }) do
+            local sec = touched[sec_name] or s:readSetting(sec_name)
+            if type(sec) == "table" then
+                local sec_changed = false
+                for key, entry in pairs(sec) do
+                    if (sec_name ~= "lists" or listItemType(key) == "series")
+                            and type(entry) == "table" and type(entry.items) == "table" then
+                        for _, item in ipairs(entry.items) do
+                            if type(item) == "table" and item.id == series_id then
+                                if adjustSeriesCounts(item, old_state, new_state) then
+                                    sec_changed = true
+                                end
+                            end
+                        end
+                    end
+                end
+                if sec_name == "pages" and markReadFilteredPagesStale(sec) then
+                    sec_changed = true
+                end
+                if sec_changed then
+                    touched[sec_name] = sec
+                end
+            end
+        end
+    end
+
+    local any_saved = false
+    for sec_name, sec in pairs(touched) do
+        s:saveSetting(sec_name, sec)
+        any_saved = true
+    end
+    if any_saved then
+        s:flush()
+    end
+    if registered and not skip_notify then
+        notifyChanged()
+    end
+end
+
 -- Updates any cached book DTOs with newly pushed progress so a subsequent
 -- shelf render or offline view reflects the latest page immediately.
-function KomgaBookshelf.updateBookProgress(book_id, page, completed)
-    if type(book_id) ~= "string" or book_id == "" then return end
-    local data = store()
-    local touched = false
-    for _, sec_name in ipairs({ "lists", "series" }) do
-        local sec = data[sec_name]
-        if type(sec) == "table" then
-            for _, entry in pairs(sec) do
-                if type(entry) == "table" and type(entry.items) == "table" then
+function KomgaBookshelf.updateBookProgress(book_id, page, completed, book_meta)
+    applyBookProgress(book_id, {
+        page = asNumber(page) or 1,
+        completed = completed == true,
+    }, book_meta)
+end
+
+-- Updates cached book and series DTOs when a book is explicitly marked read or unread.
+function KomgaBookshelf.updateBookReadStatus(book_id, is_read, book_meta, skip_notify, prev_state)
+    local progress = nil
+    if is_read then
+        local pages = type(book_meta) == "table" and type(book_meta.media) == "table"
+            and asNumber(book_meta.media.pagesCount) or nil
+        progress = { page = pages or 1, completed = true }
+    end
+    applyBookProgress(book_id, progress, book_meta, skip_notify, prev_state)
+end
+
+-- Updates cached series and chapter DTOs when an entire series is marked read or unread.
+function KomgaBookshelf.updateSeriesReadStatus(series_id, is_read, skip_notify)
+    if type(series_id) ~= "string" or series_id == "" then return end
+    local s = store()
+    local touched = {}
+
+    local series_sec = s:readSetting("series")
+    if type(series_sec) == "table" and type(series_sec[series_id]) == "table"
+            and type(series_sec[series_id].items) == "table" then
+        for _, item in ipairs(series_sec[series_id].items) do
+            if type(item) == "table" then
+                if is_read then
+                    local pages = type(item.media) == "table" and asNumber(item.media.pagesCount) or nil
+                    item.readProgress = { page = pages or 1, completed = true }
+                else
+                    item.readProgress = nil
+                end
+            end
+        end
+        touched.series = series_sec
+    end
+
+    local lists = s:readSetting("lists")
+    if type(lists) == "table" then
+        local lists_changed = false
+        for key, entry in pairs(lists) do
+            if type(entry) == "table" and type(entry.items) == "table" then
+                if listItemType(key) == "book" then
+                    for i = #entry.items, 1, -1 do
+                        local item = entry.items[i]
+                        if type(item) == "table" and item.seriesId == series_id then
+                            if is_read then
+                                local pages = type(item.media) == "table" and asNumber(item.media.pagesCount) or nil
+                                item.readProgress = { page = pages or 1, completed = true }
+                            else
+                                item.readProgress = nil
+                            end
+                            if key == "keep_reading" then
+                                table.remove(entry.items, i)
+                            end
+                            lists_changed = true
+                        end
+                    end
+                elseif listItemType(key) == "series" then
                     for _, item in ipairs(entry.items) do
-                        if type(item) == "table" and item.id == book_id then
-                            item.readProgress = {
-                                page = asNumber(page) or 1,
-                                completed = completed == true,
-                            }
-                            touched = true
+                        if type(item) == "table" and item.id == series_id then
+                            local total = asNumber(item.booksCount)
+                            if total then
+                                item.booksReadCount = is_read and total or 0
+                                item.booksUnreadCount = is_read and 0 or total
+                                item.booksInProgressCount = 0
+                                lists_changed = true
+                            end
                         end
                     end
                 end
             end
         end
+        if markDynamicListsStale(lists) then lists_changed = true end
+        if lists_changed then touched.lists = lists end
     end
-    if touched then
-        flushStore()
-        if registered then
-            notifyChanged()
+
+    for _, sec_name in ipairs({ "pages", "collections" }) do
+        local sec = s:readSetting(sec_name)
+        if type(sec) == "table" then
+            local sec_changed = false
+            for _, entry in pairs(sec) do
+                if type(entry) == "table" and type(entry.items) == "table" then
+                    for _, item in ipairs(entry.items) do
+                        if type(item) == "table" and item.id == series_id then
+                            local total = asNumber(item.booksCount)
+                            if total then
+                                item.booksReadCount = is_read and total or 0
+                                item.booksUnreadCount = is_read and 0 or total
+                                item.booksInProgressCount = 0
+                                sec_changed = true
+                            end
+                        end
+                    end
+                end
+            end
+            if sec_name == "pages" and markReadFilteredPagesStale(sec) then
+                sec_changed = true
+            end
+            if sec_changed then touched[sec_name] = sec end
         end
+    end
+
+    local any_saved = false
+    for sec_name, sec in pairs(touched) do
+        s:saveSetting(sec_name, sec)
+        any_saved = true
+    end
+    if any_saved then
+        s:flush()
+    end
+    if registered and not skip_notify then
+        notifyChanged()
     end
 end
 

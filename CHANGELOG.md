@@ -4,6 +4,18 @@ All notable changes to the KOReader Komga Client Plugin will be documented in th
 
 ## [Unreleased]
 
+### Added
+- **Mark Series & Chapters as Read / Unread**:
+  - **Komga Browser**: Long-press any book/chapter to mark it as read or unread (alongside single/bulk download options), or select multiple chapters to bulk-mark them as read or unread. Long-press any series item—or open the title bar menu while inside a series—to mark the entire series as read or unread.
+  - **Bookshelf Integration**: Long-press any Komga book to mark it as read or unread from its details dialog, or long-press any Komga series folder tile (in Covers or List view) to open the series or mark the whole series as read or unread.
+  - Keeps Komga server progress, local KOReader `.sdr` sidecars (for downloaded books), and Bookshelf's cached book/series tallies in sync immediately.
+- **Localization (i18n)**:
+  - Added Simplified Chinese, Traditional Chinese, Japanese, and Spanish translations for all new read/unread actions and notices.
+
+### Fixed
+- **Bookshelf Cache Updates**:
+  - Fixed `KomgaBookshelf.updateBookProgress` to read, save, and flush via `LuaSettings` properly so pushed reading progress updates cached Bookshelf items and series counts immediately.
+
 ## [3.2.0] - 2026-11-08
 
 ### Added

@@ -43,6 +43,8 @@ local function perform_request(args)
     if args.post_data then
         request_params.source = ltn12.source.string(args.post_data)
         request_params.headers["Content-Length"] = tostring(#args.post_data)
+    elseif request_params.method == "POST" or request_params.method == "PUT" or request_params.method == "PATCH" then
+        request_params.headers["Content-Length"] = "0"
     end
     
     local res, code, headers, status
@@ -115,6 +117,8 @@ function KomgaAPI:request(path, method, body_data)
     local post_data = nil
     if body_data then
         post_data = JSON.encode(body_data)
+    else
+        headers["Content-Type"] = nil
     end
     
     local res, err = perform_request({
@@ -136,7 +140,7 @@ function KomgaAPI:request(path, method, body_data)
         return nil, "Server returned status " .. (res.code or "unknown")
     end
     
-    if res.code == 204 then return true end
+    if res.code == 204 or not res.body or res.body == "" then return true end
     
     local parsed, result = pcall(function()
         return JSON.decode(res.body)
@@ -193,7 +197,29 @@ function KomgaAPI:patch_read_progress(book_id, page, completed)
         page = page,
         completed = completed or false
     }
-    return self:request("/api/v1/books/" .. book_id .. "/read-progress", "PATCH", payload)
+    return self:request("/api/v1/books/" .. escape_uri(book_id) .. "/read-progress", "PATCH", payload)
+end
+
+-- Mark a single book as read (completed)
+function KomgaAPI:mark_book_read(book_id)
+    return self:request("/api/v1/books/" .. escape_uri(book_id) .. "/read-progress", "PATCH", {
+        completed = true,
+    })
+end
+
+-- Mark a single book as unread (delete read progress)
+function KomgaAPI:mark_book_unread(book_id)
+    return self:request("/api/v1/books/" .. escape_uri(book_id) .. "/read-progress", "DELETE")
+end
+
+-- Mark all books in a series as read
+function KomgaAPI:mark_series_read(series_id)
+    return self:request("/api/v1/series/" .. escape_uri(series_id) .. "/read-progress", "POST")
+end
+
+-- Mark all books in a series as unread (delete read progress for all books)
+function KomgaAPI:mark_series_unread(series_id)
+    return self:request("/api/v1/series/" .. escape_uri(series_id) .. "/read-progress", "DELETE")
 end
 
 -- Get series, optionally filtered by library
