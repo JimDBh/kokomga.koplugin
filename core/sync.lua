@@ -1289,17 +1289,32 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
         is_bg_downloading = true
     end
 
+    local UIManager = require("ui/uimanager")
+    local InfoMessage = require("ui/widget/infomessage")
+
     if is_bg_downloading and bg_proc then
         logger.info("KomgaSync: Next book is already downloading in background (PID: " .. tostring(bg_proc.pid) .. "). Polling it.")
+        local bg_msg = nil
         if not quiet then
-            self.plugin:notify(T(_("Finishing background download of %1..."), filename), "info")
+            bg_msg = InfoMessage:new{
+                text = "[Komga] " .. T(_("Finishing background download of %1..."), filename),
+                dismissable = false,
+            }
+            UIManager:show(bg_msg)
+            UIManager:forceRePaint()
         end
-        
-        local UIManager = require("ui/uimanager")
+
+        local function close_bg_msg()
+            if bg_msg then
+                UIManager:close(bg_msg)
+                bg_msg = nil
+            end
+        end
 
         local function check_ready()
             local existing_path = resolve_existing_file(local_path)
             if existing_path then
+                close_bg_msg()
                 logger.info("KomgaSync: Background download completed successfully. Opening: " .. existing_path)
                 if on_success_callback then
                     UIManager:nextTick(function()
@@ -1317,6 +1332,7 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
                 end
                 
                 if not still_active then
+                    close_bg_msg()
                     logger.err("KomgaSync: Background download subprocess failed or was cancelled.")
                     if on_failure_callback then
                         UIManager:nextTick(function()
@@ -1337,63 +1353,22 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
     local final_dir = local_path:match("(.*)/[^/]+")
     util.makePath(final_dir .. "/")
     
-    local UIManager = require("ui/uimanager")
-    local InfoMessage = require("ui/widget/infomessage")
     local dl_msg = nil
     if not quiet then
-        dl_msg = InfoMessage:new{ text = "[Komga] " .. T(_("Downloading %1..."), filename), timeout = 3 }
+        dl_msg = InfoMessage:new{
+            text = "[Komga] " .. T(_("Downloading %1..."), filename),
+            dismissable = false,
+        }
         UIManager:show(dl_msg)
+        UIManager:forceRePaint()
     end
     logger.info("KomgaSync: Starting download of book", book.id, "to", local_path)
     
     local tmp_path = local_path .. ".part"
-    
-    UIManager:nextTick(function()
-        local needs_convert, pages, target_format = self:inspectBookConversion(book)
-        local success, err
 
-        if needs_convert then
-            local_path, filename = to_cbz_path(local_path, filename)
-            tmp_path = local_path .. ".part"
-            if dl_msg then
-                UIManager:close(dl_msg)
-                dl_msg = nil
-            end
-            local convert_msg = InfoMessage:new{
-                text = "[Komga] " .. T(
-                    _("Converting %1 (%2 pages to %3)...\nThis may take longer than usual."),
-                    filename,
-                    #pages,
-                    target_format:upper()
-                ),
-            }
-            UIManager:show(convert_msg)
-            UIManager:forceRePaint()
-            UIManager:preventStandby()
-
-            local ok_call, dl_ok, dl_err = pcall(self.downloadConvertedBook, self, book.id, pages, target_format, tmp_path)
-
-            UIManager:allowStandby()
-            UIManager:close(convert_msg)
-            if ok_call then
-                success, err = dl_ok, dl_err
-            else
-                os.remove(tmp_path)
-                success, err = nil, tostring(dl_ok)
-            end
-        else
-            success, err = self.plugin.api:download_book(book.id, tmp_path)
-            if dl_msg then
-                UIManager:close(dl_msg)
-                dl_msg = nil
-            end
-        end
-
+    local function finish_download(success, err, active_msg)
         if success then
             logger.info("KomgaSync: Download successful for", local_path)
-            if not (quiet or on_success_callback) then
-                self.plugin:notify(T(_("Saved: %1"), filename), "info")
-            end
             self.plugin.settings.matched_books_cache[local_path] = book.id
             self.plugin:saveSettings()
             
@@ -1406,6 +1381,14 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
             
             -- Download series cover if missing and downloading to a subdir
             self:downloadSeriesCoverIfMissing(book, final_dir, series_title)
+
+            if active_msg then
+                UIManager:close(active_msg)
+            end
+
+            if not (quiet or on_success_callback) then
+                self.plugin:notify(T(_("Saved: %1"), filename), "info")
+            end
             
             if on_success_callback then
                 UIManager:nextTick(function()
@@ -1430,6 +1413,9 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
                 end
             end)
         else
+            if active_msg then
+                UIManager:close(active_msg)
+            end
             logger.err("KomgaSync: Download failed", tostring(err))
             self.plugin:notify(T(_("Failed: %1"), tostring(err)), "error")
             if on_failure_callback then
@@ -1437,6 +1423,52 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
                     on_failure_callback(tostring(err))
                 end)
             end
+        end
+    end
+    
+    UIManager:nextTick(function()
+        local needs_convert, pages, target_format = self:inspectBookConversion(book)
+
+        if needs_convert then
+            local_path, filename = to_cbz_path(local_path, filename)
+            tmp_path = local_path .. ".part"
+            if dl_msg then
+                UIManager:close(dl_msg)
+                dl_msg = nil
+            end
+            local convert_msg = InfoMessage:new{
+                text = "[Komga] " .. T(
+                    _("Converting %1 (%2 pages to %3)...\nThis may take longer than usual."),
+                    filename,
+                    #pages,
+                    target_format:upper()
+                ),
+                dismissable = false,
+            }
+            UIManager:show(convert_msg)
+            UIManager:forceRePaint()
+
+            -- Start the blocking page conversion on the next UI tick so the
+            -- conversion notice is fully painted and composited before I/O begins.
+            UIManager:nextTick(function()
+                UIManager:preventStandby()
+                local ok_call, dl_ok, dl_err = pcall(self.downloadConvertedBook, self, book.id, pages, target_format, tmp_path)
+                UIManager:allowStandby()
+
+                local success, err
+                if ok_call then
+                    success, err = dl_ok, dl_err
+                else
+                    os.remove(tmp_path)
+                    success, err = nil, tostring(dl_ok)
+                end
+                finish_download(success, err, convert_msg)
+            end)
+        else
+            local success, err = self.plugin.api:download_book(book.id, tmp_path)
+            local active_msg = dl_msg
+            dl_msg = nil
+            finish_download(success, err, active_msg)
         end
     end)
 end
