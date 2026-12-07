@@ -407,6 +407,62 @@ function KomgaAPI:download_book(book_id, dest_filepath)
     return dest_filepath and true or res.body
 end
 
+-- List pages for a book (includes number, fileName, mediaType, width, height)
+function KomgaAPI:get_book_pages(book_id)
+    return self:request("/api/v1/books/" .. escape_uri(book_id) .. "/pages")
+end
+
+-- Download a single book page image, optionally converting via Komga (?convert=jpeg|png)
+function KomgaAPI:download_book_page(book_id, page_number, convert_format)
+    local path = "/api/v1/books/" .. escape_uri(book_id) .. "/pages/" .. tostring(page_number)
+    local params = { "contentNegotiation=false" }
+    if type(convert_format) == "string" and convert_format ~= "" then
+        table.insert(params, "convert=" .. escape_uri(convert_format))
+    end
+    local url = self.base_url .. path .. "?" .. table.concat(params, "&")
+    local headers = self:get_headers()
+    headers["Accept"] = "*/*"
+    headers["Content-Type"] = nil
+
+    local res, req_err = perform_request({
+        url = url,
+        method = "GET",
+        headers = headers,
+        timeout = 60,
+    })
+
+    if not res then
+        logger.err("KomgaAPI:download_book_page request failed", tostring(req_err), "URL:", url)
+        return nil, req_err
+    end
+    if res.code == 403 then
+        logger.err("KomgaAPI:download_book_page forbidden (403) - user may lack PAGE_STREAMING role", "URL:", url)
+        return nil, "Server denied page streaming (HTTP 403). Ensure the Komga user has the PAGE_STREAMING role."
+    end
+    if res.code == 404 and type(convert_format) == "string" and convert_format ~= "" then
+        logger.err("KomgaAPI:download_book_page conversion failed (404)", "URL:", url)
+        return nil, "Page conversion failed (HTTP 404). Your Komga server may not support decoding this image format."
+    end
+    if res.code < 200 or res.code >= 300 then
+        logger.err("KomgaAPI:download_book_page bad status", tostring(res.code), "URL:", url)
+        return nil, "Server error " .. tostring(res.code) .. " on page " .. tostring(page_number)
+    end
+    if not res.body or #res.body == 0 then
+        return nil, "Empty response for page " .. tostring(page_number)
+    end
+
+    local content_type = nil
+    if type(res.headers) == "table" then
+        for k, v in pairs(res.headers) do
+            if type(k) == "string" and k:lower() == "content-type" then
+                content_type = v
+                break
+            end
+        end
+    end
+    return res.body, nil, content_type
+end
+
 -- Helper for downloading images without JSON Accept headers
 function KomgaAPI:download_image(path)
     local url = self.base_url .. path

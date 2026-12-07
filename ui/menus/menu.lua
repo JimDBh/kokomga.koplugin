@@ -158,8 +158,35 @@ function KomgaMenu:createSettingsMenu()
                         return T(_("Remove finished chapters: keep last %1"), keep)
                     end,
                     keep_menu_open = true,
+                    separator = true,
                     callback = function(touchmenu_instance)
                         self:promptInput(_("Keep the last N chapters (0 to keep all)"), "keep_recent_chapters", true, touchmenu_instance)
+                    end
+                },
+                {
+                    text_func = function()
+                        local fmt = self.plugin.settings.convert_unsupported_images
+                        if fmt == "off" or fmt == false then
+                            return _("Convert unsupported images (AVIF): Off")
+                        elseif fmt == "png" then
+                            return _("Convert unsupported images (AVIF): PNG")
+                        end
+                        return _("Convert unsupported images (AVIF): JPEG")
+                    end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        local cur = self.plugin.settings.convert_unsupported_images
+                        if cur == "png" then
+                            self.plugin.settings.convert_unsupported_images = "off"
+                        elseif cur == "off" or cur == false then
+                            self.plugin.settings.convert_unsupported_images = "jpeg"
+                        else
+                            self.plugin.settings.convert_unsupported_images = "png"
+                        end
+                        self.plugin:saveSettings()
+                        if touchmenu_instance and touchmenu_instance.updateItems then
+                            touchmenu_instance:updateItems()
+                        end
                     end
                 }
             }

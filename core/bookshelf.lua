@@ -710,6 +710,10 @@ end
 
 local function localPathIfDownloaded(plugin, dto)
     if not hasDownloadDir(plugin) then return nil end
+    if plugin.sync and plugin.sync.getExistingLocalPath then
+        local ok, path = pcall(plugin.sync.getExistingLocalPath, plugin.sync, dto, dto.seriesTitle)
+        if ok and path then return path end
+    end
     local ok, path = pcall(plugin.sync.getBookLocalPath, plugin.sync, dto, dto.seriesTitle)
     if ok and fileExists(path) then return path end
 end
@@ -1200,8 +1204,13 @@ local function downloadAndOpen(plugin, record, open)
         end
         local series_title = asString(book.seriesTitle)
         -- Downloaded since the record was built (from kokomga's browser, say).
-        local ok_path, existing = pcall(live.sync.getBookLocalPath, live.sync, book, series_title)
-        if ok_path and fileExists(existing) then return landed(existing) end
+        if live.sync and live.sync.getExistingLocalPath then
+            local ok_existing, existing = pcall(live.sync.getExistingLocalPath, live.sync, book, series_title)
+            if ok_existing and existing then return landed(existing) end
+        else
+            local ok_path, existing = pcall(live.sync.getBookLocalPath, live.sync, book, series_title)
+            if ok_path and fileExists(existing) then return landed(existing) end
+        end
         live.sync:downloadBook(book, series_title, landed)
     end)
 end

@@ -200,7 +200,11 @@ local translations = {
         ["Marked series as unread"] = "已将系列标记为未读",
         ["Failed to update read status: %1"] = "更新阅读状态失败：%1",
         ["Failed to update %1 of %2 books"] = "更新失败：%1 / %2 本书",
-        ["%1/%2 read"] = "已读 %1/%2"
+        ["%1/%2 read"] = "已读 %1/%2",
+        ["Convert unsupported images (AVIF): JPEG"] = "转换不支持的图片格式（AVIF）：JPEG",
+        ["Convert unsupported images (AVIF): PNG"] = "转换不支持的图片格式（AVIF）：PNG",
+        ["Convert unsupported images (AVIF): Off"] = "转换不支持的图片格式（AVIF）：关闭",
+        ["Converting %1 (%2 pages to %3)...\nThis may take longer than usual."] = "正在转换 %1（%2 页转为 %3）...\n这可能需要比平时更长的时间。"
     }
 }
 
@@ -399,7 +403,11 @@ translations["zh_TW"] = {
     ["Marked series as unread"] = "已將系列標記為未讀",
     ["Failed to update read status: %1"] = "更新閱讀狀態失敗：%1",
     ["Failed to update %1 of %2 books"] = "更新失敗：%1 / %2 本書",
-    ["%1/%2 read"] = "已讀 %1/%2"
+    ["%1/%2 read"] = "已讀 %1/%2",
+    ["Convert unsupported images (AVIF): JPEG"] = "轉換不支援的圖片格式（AVIF）：JPEG",
+    ["Convert unsupported images (AVIF): PNG"] = "轉換不支援的圖片格式（AVIF）：PNG",
+    ["Convert unsupported images (AVIF): Off"] = "轉換不支援的圖片格式（AVIF）：關閉",
+    ["Converting %1 (%2 pages to %3)...\nThis may take longer than usual."] = "正在轉換 %1（%2 頁轉為 %3）...\n這可能需要比平時更長的時間。"
 }
 
 -- Japanese
@@ -597,7 +605,11 @@ translations["ja"] = {
     ["Marked series as unread"] = "シリーズを未読にしました",
     ["Failed to update read status: %1"] = "読書状況の更新に失敗しました: %1",
     ["Failed to update %1 of %2 books"] = "%2 冊中 %1 冊の更新に失敗しました",
-    ["%1/%2 read"] = "%1/%2 既読"
+    ["%1/%2 read"] = "%1/%2 既読",
+    ["Convert unsupported images (AVIF): JPEG"] = "非対応画像（AVIF）を変換：JPEG",
+    ["Convert unsupported images (AVIF): PNG"] = "非対応画像（AVIF）を変換：PNG",
+    ["Convert unsupported images (AVIF): Off"] = "非対応画像（AVIF）を変換：オフ",
+    ["Converting %1 (%2 pages to %3)...\nThis may take longer than usual."] = "「%1」を変換中（%2 ページを %3 に変換）...\n通常より時間がかかる場合があります。"
 }
 
 -- Spanish
@@ -795,7 +807,11 @@ translations["es"] = {
     ["Marked series as unread"] = "Serie marcada como no leída",
     ["Failed to update read status: %1"] = "Error al actualizar el estado de lectura: %1",
     ["Failed to update %1 of %2 books"] = "Error al actualizar %1 de %2 libros",
-    ["%1/%2 read"] = "%1/%2 leídos"
+    ["%1/%2 read"] = "%1/%2 leídos",
+    ["Convert unsupported images (AVIF): JPEG"] = "Convertir imágenes no compatibles (AVIF): JPEG",
+    ["Convert unsupported images (AVIF): PNG"] = "Convertir imágenes no compatibles (AVIF): PNG",
+    ["Convert unsupported images (AVIF): Off"] = "Convertir imágenes no compatibles (AVIF): Desactivado",
+    ["Converting %1 (%2 pages to %3)...\nThis may take longer than usual."] = "Convirtiendo %1 (%2 páginas a %3)...\nEsto puede tardar más de lo habitual."
 }
 
 -- Fallbacks for Chinese variants

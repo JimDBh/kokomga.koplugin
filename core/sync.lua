@@ -682,6 +682,120 @@ function KomgaSync:pushProgressForDocument(ui, is_quiet, ensure_networking)
     return self:pushProgress(book_id, current_page, total_pages, is_quiet)
 end
 
+-- Page image media types that KOReader (MuPDF) cannot natively render in CBZ/CBR,
+-- which Komga can transcode on the fly via GET /api/v1/books/{id}/pages/{n}?convert=...
+local UNSUPPORTED_PAGE_MEDIA_TYPES = {
+    ["image/avif"] = true,
+    ["image/avif-sequence"] = true,
+    ["image/heif"] = true,
+    ["image/heic"] = true,
+    ["image/jxl"] = true,
+}
+
+local MEDIA_TYPE_TO_EXT = {
+    ["image/jpeg"] = "jpg",
+    ["image/jpg"] = "jpg",
+    ["image/pjpeg"] = "jpg",
+    ["image/png"] = "png",
+    ["image/x-png"] = "png",
+    ["image/webp"] = "webp",
+    ["image/gif"] = "gif",
+    ["image/bmp"] = "bmp",
+    ["image/x-ms-bmp"] = "bmp",
+    ["image/tiff"] = "tif",
+    ["image/jp2"] = "jp2",
+    ["image/jpx"] = "jp2",
+}
+
+local function normalize_media_type(mt)
+    if type(mt) ~= "string" then return nil end
+    mt = mt:match("^%s*([^;%s]+)")
+    return mt and mt:lower() or nil
+end
+
+local function is_unsupported_page_media_type(mt)
+    local norm = normalize_media_type(mt)
+    return norm ~= nil and UNSUPPORTED_PAGE_MEDIA_TYPES[norm] == true
+end
+
+-- Returns true if the book is a comic archive whose pages can be inspected and
+-- repacked into a CBZ. PDFs and EPUBs are left untouched.
+local function is_convertible_comic_book(book)
+    if type(book) ~= "table" or type(book.id) ~= "string" or book.id == "" then
+        return false
+    end
+    local media = type(book.media) == "table" and book.media or nil
+    if media then
+        if media.mediaProfile == "PDF" or media.mediaProfile == "EPUB" then
+            return false
+        end
+        local mt = normalize_media_type(media.mediaType)
+        if mt == "application/pdf" or mt == "application/epub+zip" then
+            return false
+        end
+    end
+    return true
+end
+
+-- Converted comic archives are always written as .cbz (e.g. a .cbr containing AVIF
+-- becomes .cbz once repacked via libarchive zip writer).
+local function to_cbz_path(local_path, filename)
+    if type(local_path) ~= "string" then return local_path, filename end
+    if local_path:sub(-4):lower() == ".cbz" then
+        return local_path, filename
+    end
+    local cbz_path
+    if local_path:match("%.[^/%.]+$") then
+        cbz_path = local_path:gsub("%.[^/%.]+$", ".cbz")
+    else
+        cbz_path = local_path .. ".cbz"
+    end
+    local cbz_filename = filename
+    if type(filename) == "string" then
+        if filename:match("%.[^/%.]+$") then
+            cbz_filename = filename:gsub("%.[^/%.]+$", ".cbz")
+        else
+            cbz_filename = filename .. ".cbz"
+        end
+    end
+    return cbz_path, cbz_filename
+end
+
+-- Check whether a path exists on disk, or its converted .cbz counterpart if the
+-- expected raw format was not .cbz (e.g. .cbr converted to .cbz).
+local function resolve_existing_file(local_path)
+    if type(local_path) ~= "string" or local_path == "" then return nil end
+    local lfs = require("libs/libkoreader-lfs")
+    if lfs.attributes(local_path, "mode") == "file" then
+        return local_path
+    end
+    local cbz_path = to_cbz_path(local_path)
+    if cbz_path ~= local_path and lfs.attributes(cbz_path, "mode") == "file" then
+        return cbz_path
+    end
+    return nil
+end
+
+local function extension_for_page(page, convert_format, response_content_type)
+    if convert_format == "jpeg" then return "jpg" end
+    if convert_format == "png" then return "png" end
+    local ct = normalize_media_type(response_content_type)
+    if ct and MEDIA_TYPE_TO_EXT[ct] then
+        return MEDIA_TYPE_TO_EXT[ct]
+    end
+    local mt = type(page) == "table" and normalize_media_type(page.mediaType) or nil
+    if mt and MEDIA_TYPE_TO_EXT[mt] then
+        return MEDIA_TYPE_TO_EXT[mt]
+    end
+    if type(page) == "table" and type(page.fileName) == "string" then
+        local ext = page.fileName:match("%.([a-zA-Z0-9]+)$")
+        if ext and ext ~= "" then
+            return ext:lower()
+        end
+    end
+    return "jpg"
+end
+
 -- Check whether a download directory is configured without triggering an error popup
 local function has_download_dir(plugin)
     local dir = plugin and plugin.settings and plugin.settings.download_dir
@@ -696,8 +810,9 @@ function KomgaSync:getExistingLocalPath(book, series_title)
     local lfs = require("libs/libkoreader-lfs")
     if has_download_dir(self.plugin) and (book.name or book.id) then
         local ok, path = pcall(self.getBookLocalPath, self, book, series_title or book.seriesTitle)
-        if ok and type(path) == "string" and lfs.attributes(path, "mode") == "file" then
-            return path
+        if ok and type(path) == "string" then
+            local existing = resolve_existing_file(path)
+            if existing then return existing end
         end
     end
     local cache = self.plugin and self.plugin.settings and self.plugin.settings.matched_books_cache
@@ -1039,14 +1154,118 @@ end
 function KomgaSync:isBookDownloaded(book)
     local local_path = self:getBookLocalPath(book, book.seriesTitle)
     if not local_path then return false end
-    local lfs = require("libs/libkoreader-lfs")
-    return lfs.attributes(local_path, "mode") == "file"
+    return resolve_existing_file(local_path) ~= nil
+end
+
+-- Configured target format ("jpeg" or "png") for converting unsupported images,
+-- or nil when conversion is disabled.
+function KomgaSync:getConvertFormat()
+    local setting = self.plugin and self.plugin.settings and self.plugin.settings.convert_unsupported_images
+    if setting == "off" or setting == false then
+        return nil
+    elseif setting == "png" then
+        return "png"
+    end
+    return "jpeg"
+end
+
+-- Checks Komga's page list for a comic book to see whether any page uses an image
+-- format KOReader cannot render (such as AVIF, JXL, or HEIF/HEIC).
+-- Returns: needs_convert (bool), pages (table|nil), target_format (string|nil), unsupported_count (number|nil)
+function KomgaSync:inspectBookConversion(book)
+    local target_format = self:getConvertFormat()
+    if not target_format then
+        return false
+    end
+    if not is_convertible_comic_book(book) then
+        return false
+    end
+    local pages, err = self.plugin.api:get_book_pages(book.id)
+    if type(pages) ~= "table" or #pages == 0 then
+        if err then
+            logger.dbg("KomgaSync: Could not inspect book pages for conversion (falling back to raw download):", tostring(err))
+        end
+        return false
+    end
+    local unsupported_count = 0
+    for _, page in ipairs(pages) do
+        if type(page) == "table" and is_unsupported_page_media_type(page.mediaType) then
+            unsupported_count = unsupported_count + 1
+        end
+    end
+    if unsupported_count == 0 then
+        return false
+    end
+    logger.info(string.format(
+        "KomgaSync: Book %s has %d/%d unsupported page(s) (e.g. AVIF); will convert to %s",
+        tostring(book.id), unsupported_count, #pages, target_format))
+    return true, pages, target_format, unsupported_count
+end
+
+-- Downloads each page from Komga (converting unsupported pages server-side via
+-- ?convert=jpeg|png) and repacks them into an uncompressed (STORE) CBZ archive.
+function KomgaSync:downloadConvertedBook(book_id, pages, target_format, dest_filepath)
+    if type(pages) ~= "table" or #pages == 0 then
+        return nil, "No pages to download"
+    end
+    local ok_archiver, Archiver = pcall(require, "ffi/archiver")
+    if not ok_archiver or type(Archiver) ~= "table" or not Archiver.Writer then
+        return nil, "Archive writer (ffi/archiver) is unavailable in this KOReader version"
+    end
+
+    local ordered = {}
+    for idx, page in ipairs(pages) do
+        ordered[idx] = { page = page, number = tonumber(page.number) or idx, idx = idx }
+    end
+    table.sort(ordered, function(a, b)
+        if a.number ~= b.number then return a.number < b.number end
+        return a.idx < b.idx
+    end)
+
+    local cbz = Archiver.Writer:new()
+    if not cbz:open(dest_filepath, "zip") then
+        local open_err = cbz.err or "Failed to open archive for writing"
+        os.remove(dest_filepath)
+        return nil, open_err
+    end
+    -- Pages are already compressed images; STORE avoids slow deflate on e-ink CPUs.
+    cbz:setZipCompression("store")
+
+    local digits = math.max(4, #tostring(#ordered))
+    local mtime = os.time()
+
+    for idx, entry in ipairs(ordered) do
+        local page = entry.page
+        local page_num = entry.number
+        local page_convert = is_unsupported_page_media_type(page.mediaType) and target_format or nil
+
+        local img_bytes, dl_err, content_type = self.plugin.api:download_book_page(book_id, page_num, page_convert)
+        if not img_bytes then
+            pcall(cbz.close, cbz)
+            os.remove(dest_filepath)
+            return nil, dl_err or ("Failed to download page " .. tostring(page_num))
+        end
+
+        local ext = extension_for_page(page, page_convert, content_type)
+        local entry_name = string.format("%0" .. digits .. "d.%s", idx, ext)
+        if not cbz:addFileFromMemory(entry_name, img_bytes, mtime) then
+            local write_err = cbz.err or ("Failed to write page " .. tostring(page_num) .. " to CBZ")
+            pcall(cbz.close, cbz)
+            os.remove(dest_filepath)
+            return nil, write_err
+        end
+    end
+
+    cbz:close()
+    return true
 end
 
 -- Download book. "Saved" is shown only when no on_success_callback takes over
 -- from here (one that opens the book says enough by opening it). quiet leaves
 -- out the start and success notices, for a bulk download that shows its own;
--- a failure is always shown.
+-- a failure is always shown. When image conversion (e.g. AVIF -> JPEG/PNG) is
+-- required, a foreground notice is always shown so the user expects the longer
+-- download time.
 function KomgaSync:downloadBook(book, series_title, on_success_callback, on_failure_callback, quiet)
     if not self.plugin.api then return end
     
@@ -1076,15 +1295,15 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
             self.plugin:notify(T(_("Finishing background download of %1..."), filename), "info")
         end
         
-        local lfs = require("libs/libkoreader-lfs")
         local UIManager = require("ui/uimanager")
 
         local function check_ready()
-            if lfs.attributes(local_path, "mode") == "file" then
-                logger.info("KomgaSync: Background download completed successfully. Opening: " .. local_path)
+            local existing_path = resolve_existing_file(local_path)
+            if existing_path then
+                logger.info("KomgaSync: Background download completed successfully. Opening: " .. existing_path)
                 if on_success_callback then
                     UIManager:nextTick(function()
-                        on_success_callback(local_path)
+                        on_success_callback(existing_path)
                     end)
                 end
             else
@@ -1118,16 +1337,58 @@ function KomgaSync:downloadBook(book, series_title, on_success_callback, on_fail
     local final_dir = local_path:match("(.*)/[^/]+")
     util.makePath(final_dir .. "/")
     
+    local UIManager = require("ui/uimanager")
+    local InfoMessage = require("ui/widget/infomessage")
+    local dl_msg = nil
     if not quiet then
-        self.plugin:notify(T(_("Downloading %1..."), filename), "info")
+        dl_msg = InfoMessage:new{ text = "[Komga] " .. T(_("Downloading %1..."), filename), timeout = 3 }
+        UIManager:show(dl_msg)
     end
     logger.info("KomgaSync: Starting download of book", book.id, "to", local_path)
     
     local tmp_path = local_path .. ".part"
     
-    local UIManager = require("ui/uimanager")
     UIManager:nextTick(function()
-        local success, err = self.plugin.api:download_book(book.id, tmp_path)
+        local needs_convert, pages, target_format = self:inspectBookConversion(book)
+        local success, err
+
+        if needs_convert then
+            local_path, filename = to_cbz_path(local_path, filename)
+            tmp_path = local_path .. ".part"
+            if dl_msg then
+                UIManager:close(dl_msg)
+                dl_msg = nil
+            end
+            local convert_msg = InfoMessage:new{
+                text = "[Komga] " .. T(
+                    _("Converting %1 (%2 pages to %3)...\nThis may take longer than usual."),
+                    filename,
+                    #pages,
+                    target_format:upper()
+                ),
+            }
+            UIManager:show(convert_msg)
+            UIManager:forceRePaint()
+            UIManager:preventStandby()
+
+            local ok_call, dl_ok, dl_err = pcall(self.downloadConvertedBook, self, book.id, pages, target_format, tmp_path)
+
+            UIManager:allowStandby()
+            UIManager:close(convert_msg)
+            if ok_call then
+                success, err = dl_ok, dl_err
+            else
+                os.remove(tmp_path)
+                success, err = nil, tostring(dl_ok)
+            end
+        else
+            success, err = self.plugin.api:download_book(book.id, tmp_path)
+            if dl_msg then
+                UIManager:close(dl_msg)
+                dl_msg = nil
+            end
+        end
+
         if success then
             logger.info("KomgaSync: Download successful for", local_path)
             if not (quiet or on_success_callback) then
@@ -1266,15 +1527,14 @@ function KomgaSync:cleanupOlderChapters(current, keep)
     table.sort(earlier, function(a, b) return a.n > b.n end)
 
     -- Silent: this runs while the next chapter is being read.
-    local lfs = require("libs/libkoreader-lfs")
     -- earlier[1 .. keep-1] stay; everything from earlier[keep] on may go.
     for i = keep, #earlier do
         local book = earlier[i].book
         local series_title = type(book.seriesTitle) == "string" and book.seriesTitle or nil
         local ok, path = pcall(self.getBookLocalPath, self, book, series_title)
-        if ok and path and lfs.attributes(path, "mode") == "file"
-                and self:isChapterFinished(book, path) and deleteBookFile(path) then
-            logger.info("KomgaSync: Removed finished chapter:", path)
+        local existing = ok and resolve_existing_file(path) or nil
+        if existing and self:isChapterFinished(book, existing) and deleteBookFile(existing) then
+            logger.info("KomgaSync: Removed finished chapter:", existing)
         end
     end
 end
@@ -1425,8 +1685,11 @@ function KomgaSync:promptNextChapter(ui, show_native_func)
     local local_path, filename = self:getBookLocalPath(next_book, series_title)
     if not local_path then return false end
 
-    local lfs = require("libs/libkoreader-lfs")
-    local is_downloaded = (lfs.attributes(local_path, "mode") == "file")
+    local existing_path = resolve_existing_file(local_path)
+    local is_downloaded = (existing_path ~= nil)
+    if existing_path then
+        local_path = existing_path
+    end
 
     local UIManager = require("ui/uimanager")
 
@@ -1645,19 +1908,27 @@ function KomgaSync:preDownloadNextBook(filepath)
                     break
                 end
 
-                local lfs = require("libs/libkoreader-lfs")
-                if lfs.attributes(local_path, "mode") == "file" then
+                if resolve_existing_file(local_path) then
                     already_downloaded_count = already_downloaded_count + 1
                     current_id = next_book.id
                 else
-                    -- Start downloading
-                    local tmp_path = local_path .. ".part"
+                    -- Start downloading (silently converting unsupported pages such as AVIF if needed)
                     local util = require("util")
                     local final_dir = local_path:match("(.*)/[^/]+")
                     util.makePath(final_dir .. "/")
 
-                    logger.info("KomgaSync bg: Downloading book " .. next_book.id .. " in background to " .. tmp_path)
-                    local dl_success, dl_err = self.plugin.api:download_book(next_book.id, tmp_path)
+                    local needs_convert, pages, target_format = self:inspectBookConversion(next_book)
+                    local tmp_path, dl_success, dl_err
+                    if needs_convert then
+                        local_path, filename = to_cbz_path(local_path, filename)
+                        tmp_path = local_path .. ".part"
+                        logger.info("KomgaSync bg: Converting book " .. next_book.id .. " (" .. tostring(#pages) .. " pages to " .. tostring(target_format) .. ") in background to " .. tmp_path)
+                        dl_success, dl_err = self:downloadConvertedBook(next_book.id, pages, target_format, tmp_path)
+                    else
+                        tmp_path = local_path .. ".part"
+                        logger.info("KomgaSync bg: Downloading book " .. next_book.id .. " in background to " .. tmp_path)
+                        dl_success, dl_err = self.plugin.api:download_book(next_book.id, tmp_path)
+                    end
                     if dl_success then
                         pcall(save_book_metadata, self.plugin, local_path, next_book, series_title)
                         local os = require("os")

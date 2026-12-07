@@ -5,12 +5,16 @@ All notable changes to the KOReader Komga Client Plugin will be documented in th
 ## [Unreleased]
 
 ### Added
+- **AVIF & Unsupported Comic Image Support**:
+  - Automatically detects comic archives (`CBZ`/`CBR`) containing image formats KOReader cannot natively render (`AVIF`, `JXL`, `HEIF`/`HEIC`) via Komga's pages API, converts unsupported pages on the fly via Komga (`?convert=jpeg|png`), and packs them into an uncompressed `.cbz` archive locally while leaving already-compatible books on the fast direct `/file` download path.
+  - Shows a clear foreground notice when conversion is required so users know the download will take longer than usual (background pre-downloads convert silently with no popup).
+  - New option (**Downloads & Storage → Convert unsupported images (AVIF): JPEG / PNG / Off**, defaults to `JPEG`).
 - **Mark Series & Chapters as Read / Unread**:
   - **Komga Browser**: Long-press any book/chapter to mark it as read or unread (alongside single/bulk download options), or select multiple chapters to bulk-mark them as read or unread. Long-press any series item—or open the title bar menu while inside a series—to mark the entire series as read or unread.
   - **Bookshelf Integration**: Long-press any Komga book to mark it as read or unread from its details dialog, or long-press any Komga series folder tile (in Covers or List view) to open the series or mark the whole series as read or unread.
   - Keeps Komga server progress, local KOReader `.sdr` sidecars (for downloaded books), and Bookshelf's cached book/series tallies in sync immediately.
 - **Localization (i18n)**:
-  - Added Simplified Chinese, Traditional Chinese, Japanese, and Spanish translations for all new read/unread actions and notices.
+  - Added Simplified Chinese, Traditional Chinese, Japanese, and Spanish translations for all new read/unread actions, image conversion settings, and notices.
 
 ### Fixed
 - **Bookshelf Cache Updates**:
