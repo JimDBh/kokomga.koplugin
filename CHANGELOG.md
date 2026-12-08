@@ -4,6 +4,8 @@ All notable changes to the KOReader Komga Client Plugin will be documented in th
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-07
+
 ### Added
 - **AVIF & Unsupported Comic Image Support**:
   - Automatically detects comic archives (`CBZ`/`CBR`) containing image formats KOReader cannot natively render (`AVIF`, `JXL`, `HEIF`/`HEIC`) via Komga's pages API, converts unsupported pages on the fly via Komga (`?convert=jpeg|png`), and packs them into an uncompressed `.cbz` archive locally while leaving already-compatible books on the fast direct `/file` download path.
@@ -17,6 +19,8 @@ All notable changes to the KOReader Komga Client Plugin will be documented in th
   - Added Simplified Chinese, Traditional Chinese, Japanese, and Spanish translations for all new read/unread actions, image conversion settings, and notices.
 
 ### Fixed
+- **Download & Conversion Notices**:
+  - Kept foreground download, conversion, and background-wait notices persistent (`dismissable = false`, no auto-timeout) until download, conversion, and metadata/file finalization complete.
 - **Bookshelf Cache Updates**:
   - Fixed `KomgaBookshelf.updateBookProgress` to read, save, and flush via `LuaSettings` properly so pushed reading progress updates cached Bookshelf items and series counts immediately.
 

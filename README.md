@@ -4,8 +4,9 @@ A KOReader plugin that connects to your Komga server. It provides a native libra
 
 ## Highlights
 
-* **Catalog Browsing**: Explore your entire Komga server—including libraries, collections, one-shots, recently added, and on-deck books—with cover thumbnails, list or grid views, and read status filters.
-* **Bookshelf Integration**: Add Komga shelves—All Series with Komga's sorting and filters, Keep Reading, On Deck, recent series and books, one-shots, and collections—to the [Bookshelf](https://github.com/AndyHazz/bookshelf.koplugin) home screen, with read-state badges, and download books straight from them.
+* **Catalog Browsing**: Explore your entire Komga server—including libraries, collections, one-shots, recently added, and on-deck books—with cover thumbnails, list or grid views, read status filters, and quick actions to mark chapters or entire series as read/unread.
+* **Bookshelf Integration**: Add Komga shelves—All Series with Komga's sorting and filters, Keep Reading, On Deck, recent series and books, one-shots, and collections—to the [Bookshelf](https://github.com/AndyHazz/bookshelf.koplugin) home screen, with read-state badges, read/unread actions, and direct downloads.
+* **AVIF & Unsupported Image Support**: Automatically detects comic archives (`CBZ`/`CBR`) containing formats KOReader cannot natively render (`AVIF`, `JXL`, `HEIF`/`HEIC`), converts unsupported pages via Komga on the fly to JPEG or PNG, and packs a ready-to-read `.cbz`.
 * **Bulk Downloads**: Easily queue multiple books or download all remaining unread books in a series directly from the browser view.
 * **Background Pre-Downloading & Chapter Cleanup**: Pre-download the next $N$ chapters sequentially in the background while reading, and optionally keep only the last $N$ chapters of a series on your device, removing finished ones as you move on.
 * **Smart Next-Chapter Transition**: When you turn the last page, the plugin can instantly open the next book if it's already on your device—even offline—or download it over Wi-Fi and open it automatically.
